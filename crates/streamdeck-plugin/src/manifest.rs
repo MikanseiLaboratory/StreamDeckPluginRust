@@ -1,4 +1,4 @@
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use serde::Deserialize;
 
@@ -17,14 +17,26 @@ struct ManifestAction {
     uuid: String,
 }
 
-/// Compare registered action UUIDs with `manifest.json`.
-pub fn check(registry: &Registry, plugin_uuid: &str) -> Result<()> {
-    let Some(path) = find_manifest(plugin_uuid) else {
-        tracing::debug!("manifest.json not found; skipping UUID check");
-        return Ok(());
-    };
-    let text = std::fs::read_to_string(&path)?;
+/// Compare the registered action UUIDs with the actions declared in a `manifest.json`.
+///
+/// This is a development and CI check, not a runtime one. Marketplace DRM protection encrypts
+/// `manifest.json` at rest and the guidelines forbid reading it at runtime, so the plugin host
+/// never touches it: call this from a test instead.
+///
+/// ```no_run
+/// # use streamdeck_plugin::{verify_manifest, Registry};
+/// # fn example() -> streamdeck_plugin::Result<()> {
+/// let mut registry = Registry::new();
+/// registry.add_registered();
+/// verify_manifest(&registry, "../plugin/dev.example.plugin.sdPlugin/manifest.json")?;
+/// # Ok(())
+/// # }
+/// ```
+pub fn verify_manifest(registry: &Registry, path: impl AsRef<Path>) -> Result<()> {
+    let path = path.as_ref();
+    let text = std::fs::read_to_string(path)?;
     let manifest: Manifest = serde_json::from_str(&text)?;
+
     let registered: Vec<String> = registry
         .uuids()
         .into_iter()
@@ -52,44 +64,94 @@ pub fn check(registry: &Registry, plugin_uuid: &str) -> Result<()> {
         return Ok(());
     }
 
-    let message = format!(
-        "manifest UUID mismatch ({}): missing in code {:?}, extra in code {:?}",
+    Err(Error::Manifest(format!(
+        "manifest UUID mismatch ({}): declared but not registered {:?}, registered but not declared {:?}",
         path.display(),
         missing,
         extra
-    );
-    if cfg!(debug_assertions) {
-        Err(Error::Manifest(message))
-    } else {
-        tracing::warn!("{message}");
-        Ok(())
-    }
+    )))
 }
 
-fn find_manifest(plugin_uuid: &str) -> Option<PathBuf> {
-    let candidates = [
-        PathBuf::from("manifest.json"),
-        PathBuf::from(format!("{plugin_uuid}.sdPlugin/manifest.json")),
-        PathBuf::from("..").join("manifest.json"),
-    ];
-    candidates
-        .into_iter()
-        .find(|path| path.exists())
-        .or_else(|| {
-            std::env::current_exe()
-                .ok()
-                .and_then(|exe| search_parents(&exe, "manifest.json"))
-        })
-}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::protocol::Controller;
+    use crate::registry::ActionRegistration;
 
-fn search_parents(start: &Path, file_name: &str) -> Option<PathBuf> {
-    let mut current = start.parent()?;
-    for _ in 0..6 {
-        let candidate = current.join(file_name);
-        if candidate.exists() {
-            return Some(candidate);
+    fn registry_with(uuids: &[&'static str]) -> Registry {
+        let mut registry = Registry::new();
+        for uuid in uuids {
+            registry.add(ActionRegistration {
+                uuid,
+                controller: Controller::Keypad,
+                // These tests only look at UUIDs, so no action is ever built.
+                factory: |_| unreachable!("manifest tests never build actions"),
+            });
         }
-        current = current.parent()?;
+        registry
     }
-    None
+
+    fn write_manifest(name: &str, body: &str) -> std::path::PathBuf {
+        let dir =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/test-manifests");
+        std::fs::create_dir_all(&dir).expect("create test directory");
+        let path = dir.join(format!("{name}.json"));
+        std::fs::write(&path, body).expect("write manifest");
+        path
+    }
+
+    #[test]
+    fn accepts_a_matching_manifest() {
+        let path = write_manifest(
+            "match",
+            r#"{"Actions":[{"UUID":"dev.example.plugin.one"},{"UUID":"dev.example.plugin.two"}]}"#,
+        );
+        let registry = registry_with(&["dev.example.plugin.one", "dev.example.plugin.two"]);
+        verify_manifest(&registry, &path).expect("matching manifest");
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn rejects_actions_missing_from_code() {
+        let path = write_manifest(
+            "missing",
+            r#"{"Actions":[{"UUID":"dev.example.plugin.one"},{"UUID":"dev.example.plugin.gone"}]}"#,
+        );
+        let registry = registry_with(&["dev.example.plugin.one"]);
+        let error = verify_manifest(&registry, &path).expect_err("mismatch must fail");
+        assert!(error.to_string().contains("dev.example.plugin.gone"));
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn rejects_actions_missing_from_the_manifest() {
+        let path = write_manifest(
+            "extra",
+            r#"{"Actions":[{"UUID":"dev.example.plugin.one"}]}"#,
+        );
+        let registry = registry_with(&["dev.example.plugin.one", "dev.example.plugin.extra"]);
+        let error = verify_manifest(&registry, &path).expect_err("mismatch must fail");
+        assert!(error.to_string().contains("dev.example.plugin.extra"));
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn reports_an_unreadable_manifest_instead_of_panicking() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../target/test-manifests")
+            .join("absent.json");
+        let _ = std::fs::remove_file(&path);
+        let registry = registry_with(&[]);
+        assert!(verify_manifest(&registry, &path).is_err());
+    }
+
+    #[test]
+    fn reports_an_encrypted_or_corrupt_manifest() {
+        // DRM-protected manifests are not readable JSON; the host must not depend on them, and the
+        // explicit check must report the problem rather than panic.
+        let path = write_manifest("corrupt", "\u{0}\u{1}\u{2}not json");
+        let registry = registry_with(&["dev.example.plugin.one"]);
+        assert!(verify_manifest(&registry, &path).is_err());
+        let _ = std::fs::remove_file(path);
+    }
 }

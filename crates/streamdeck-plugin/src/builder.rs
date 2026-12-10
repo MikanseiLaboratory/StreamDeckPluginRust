@@ -7,7 +7,6 @@ use tokio_util::sync::CancellationToken;
 use crate::dispatch::Dispatcher;
 use crate::lifecycle::{PluginLifecycle, PluginService};
 use crate::logging;
-use crate::manifest;
 use crate::protocol::{
     RegistrationArguments, StreamDeckConnection, TokioWebSocketTransport, Transport,
 };
@@ -31,7 +30,6 @@ impl Plugin {
             lifecycle: Vec::new(),
             services: Vec::new(),
             transport: None,
-            skip_manifest: false,
         }
     }
 }
@@ -44,7 +42,6 @@ pub struct PluginBuilder<S> {
     lifecycle: Vec<Box<dyn PluginLifecycle>>,
     services: Vec<Box<dyn PluginService>>,
     transport: Option<Box<dyn Transport>>,
-    skip_manifest: bool,
 }
 
 impl PluginBuilder<()> {
@@ -57,7 +54,6 @@ impl PluginBuilder<()> {
             lifecycle: self.lifecycle,
             services: self.services,
             transport: self.transport,
-            skip_manifest: self.skip_manifest,
         }
     }
 }
@@ -93,9 +89,11 @@ impl<S: Send + Sync + 'static> PluginBuilder<S> {
         self
     }
 
-    /// Skip the debug manifest UUID check.
-    pub fn skip_manifest_check(mut self) -> Self {
-        self.skip_manifest = true;
+    /// No-op, kept so older plugins still compile.
+    #[deprecated(
+        note = "the host no longer reads manifest.json at runtime; call streamdeck_plugin::verify_manifest from a test instead"
+    )]
+    pub fn skip_manifest_check(self) -> Self {
         self
     }
 }
@@ -106,10 +104,6 @@ impl<S: PluginService + Send + Sync + 'static> PluginBuilder<S> {
         let state = self.state.take().ok_or_else(|| {
             crate::Error::State("Plugin::builder().state(...) is required before run()".into())
         })?;
-        if !self.skip_manifest {
-            manifest::check(&self.registry, &self.arguments.plugin_uuid)?;
-        }
-
         let transport = self
             .transport
             .unwrap_or_else(|| Box::new(TokioWebSocketTransport::new()));

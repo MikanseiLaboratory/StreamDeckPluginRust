@@ -10,9 +10,9 @@
   "CodePath": "bin/win-x64/dev.flowingspdg.countersample.rust.exe",
   "CodePathMac": "bin/osx-arm64/dev.flowingspdg.countersample.rust",
   "PropertyInspectorPath": "ui/index.html",
-  "SDKVersion": 2,
+  "SDKVersion": 3,
   "Software": {
-    "MinimumVersion": "6.5"
+    "MinimumVersion": "7.1"
   },
   "OS": [
     {
