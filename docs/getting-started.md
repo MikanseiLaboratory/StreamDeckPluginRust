@@ -74,4 +74,28 @@ impl PluginService for AppState {
 
 ## 5. Package for Windows and macOS
 
-Your `manifest.json` should include both platforms and `SDKVersion` 2. See `samples/counter-sample/publish.ps1`.
+Your `manifest.json` should include both platforms. See `samples/counter-sample/publish.ps1`.
+
+## 6. Marketplace DRM
+
+Marketplace encrypts plugins that declare `SDKVersion: 3` and `Software.MinimumVersion` 6.9 or
+later, and two rules come with it: the files you ship are immutable, and `manifest.json` is a
+protected asset that must not be read at runtime.
+
+The host never reads the manifest. Keep the two in step from a test instead:
+
+```rust
+#[test]
+fn manifest_matches_actions() {
+    let mut registry = streamdeck_plugin::Registry::new();
+    registry.add_registered();
+    streamdeck_plugin::verify_manifest(
+        &registry,
+        "../plugin/dev.example.plugin.sdPlugin/manifest.json",
+    )
+    .expect("manifest and code disagree");
+}
+```
+
+Write anything the plugin needs at runtime (logs, caches) to the platform's data directory, not
+next to the plugin.

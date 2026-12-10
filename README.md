@@ -10,7 +10,7 @@ Protocol types were implemented independently. [streamdeck-rs](https://github.co
 
 | Crate | Purpose |
 | --- | --- |
-| `streamdeck-plugin` | Actions, registry, dispatcher, logging, manifest checks. Depend on this. |
+| `streamdeck-plugin` | Actions, registry, dispatcher, logging. Depend on this. |
 | `streamdeck-plugin-protocol` | Registration, events, commands, optional Tokio transport |
 | `streamdeck-plugin-macros` | `#[streamdeck_action]` (re-exported by `streamdeck-plugin`) |
 

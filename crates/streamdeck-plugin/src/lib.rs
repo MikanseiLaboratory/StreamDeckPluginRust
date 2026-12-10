@@ -38,6 +38,7 @@ pub use builder::{Plugin, PluginBuilder};
 pub use context::{ActionContext, ActionIdentity};
 pub use lifecycle::{PluginLifecycle, PluginService};
 pub use logging::init_tracing;
+pub use manifest::verify_manifest;
 pub use registry::{ActionRegistration, Registry};
 
 #[cfg(feature = "typegen")]
